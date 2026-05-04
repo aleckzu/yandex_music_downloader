@@ -113,9 +113,9 @@ const uiUpdater = {
         //playlistPanelMetaDownloadBtn.style.backgroundColor = track.derivedColors.miniPlayer;
         document.querySelector('#trackPanel').style.backgroundColor = track.derivedColors.accent;
 
-        document.getElementById('downloadButton').addEventListener('click', () => {
+        document.getElementById('downloadButton').onclick = () => {
             eventHandlers.downloadTracks(appYa_tabID, [track.id], 'music');
-        });
+        };
     },
 
     updatePlaylistInfo(parsedData, appYa_tabID,cQR) {
@@ -140,9 +140,9 @@ const uiUpdater = {
 
             playlistPanelMetaDownloadBtn.innerText = 'Скачать плейлист';
             playlistPanelMetaDownloadBtn.style.display = 'flex';
-            playlistPanelMetaDownloadBtn.addEventListener('click', () => {
+            playlistPanelMetaDownloadBtn.onclick = () => {
                 eventHandlers.downloadTracks(appYa_tabID, trackIds, `playlist/${title}`);
-            });
+            };
         } else if (artist && artist?.fullTracksListSubpage?.ids?.length) {
             console.log('artist', artist)
             const title = artist.meta.artist.name.replace(':', '_');
@@ -156,10 +156,10 @@ const uiUpdater = {
 
 
             playlistPanelMetaDownloadBtn.style.display = 'flex';
-            playlistPanelMetaDownloadBtn.addEventListener('click', () => {
+            playlistPanelMetaDownloadBtn.onclick = () => {
 
                 eventHandlers.downloadTracks(appYa_tabID, trackIds, `artist/${escapeFileName(title)}`);
-            });
+            };
 
             //popularTracks
 
@@ -194,9 +194,9 @@ const uiUpdater = {
             playlistPanelMetaDownloadBtn.querySelector('.counter').innerText = `${trackIds.length}`;
 
             playlistPanelMetaDownloadBtn.style.display = 'flex';
-            playlistPanelMetaDownloadBtn.addEventListener('click', () => {
+            playlistPanelMetaDownloadBtn.onclick = () => {
                 eventHandlers.downloadTracks(appYa_tabID, trackIds, `album/${escapeFileName(title)}`);
-            });
+            };
 
 
         } else if (chart && chart?.tracksSubPage?.items?.length) {
@@ -211,9 +211,9 @@ const uiUpdater = {
             playlistPanelMetaDownloadBtn.querySelector('.counter').innerText = `${trackIds.length}`;
 
             playlistPanelMetaDownloadBtn.style.display = 'flex';
-            playlistPanelMetaDownloadBtn.addEventListener('click', () => {
+            playlistPanelMetaDownloadBtn.onclick = () => {
                 eventHandlers.downloadTracks(appYa_tabID, trackIds, `chart`);
-            });
+            };
 
 
         } else {
@@ -259,7 +259,13 @@ const eventHandlers = {
                 uiUpdater.updateUI(result.appYa_db, result.appYa_tabID,result);
 
                 storageService.monitorStorageChanges((changes) => {
-                    const { newValue, oldValue } = changes.appYa_db;
+                    const appYaDbChange = changes.appYa_db;
+
+                    if (!appYaDbChange) {
+                        return;
+                    }
+
+                    const { newValue, oldValue } = appYaDbChange;
                     if (newValue?.appYa_cureitTrack !== oldValue?.appYa_cureitTrack || newValue?.appYa_page !== oldValue?.appYa_page) {
                         window.location.reload();
                     }
