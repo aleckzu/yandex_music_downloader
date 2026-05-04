@@ -280,6 +280,40 @@
         fetchFileInfoOne: async function (trackId) {
             // Секретный ключ
             const secretKey = 'kzqU4XhfCaY6B6JTHODeq5';
+            const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+            const fetchWithRetry = async (requestUrl, requestOptions = {}, label = 'request', attempts = 3, timeoutMs = 120000) => {
+                let lastError;
+
+                for (let attempt = 1; attempt <= attempts; attempt += 1) {
+                    const controller = new AbortController();
+                    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+
+                    try {
+                        const response = await fetch(requestUrl, {
+                            ...requestOptions,
+                            signal: controller.signal
+                        });
+
+                        if (!response.ok) {
+                            throw new Error(`${label}: HTTP ${response.status}`);
+                        }
+
+                        return response;
+                    } catch (error) {
+                        lastError = error;
+
+                        if (attempt === attempts) {
+                            throw error;
+                        }
+
+                        await delay(1000 * attempt);
+                    } finally {
+                        clearTimeout(timeoutId);
+                    }
+                }
+
+                throw lastError;
+            };
 
             // Текущее время в секундах
             const timestamp = Math.floor(Date.now() / 1000);
@@ -317,56 +351,73 @@
             try {
                 // Выполняем оба запроса параллельно
                 const [response1, response2] = await Promise.all([
-                    fetch(url, {headers}),
-                    fetch(urlInfo, {headers})
+                    fetchWithRetry(url, {headers}, 'get-file-info'),
+                    fetchWithRetry(urlInfo, {headers}, 'tracks-info')
                 ]);
-
-                // Проверяем статусы ответов
-                if (!response1.ok) {
-                    throw new Error(`HTTP error! status: ${response1.status}`);
-                }
-                if (!response2.ok) {
-                    throw new Error(`HTTP error! status: ${response2.status}`);
-                }
 
                 // Получаем данные из ответов
                 const data1 = await response1.json();
                 const data2 = await response2.json();
 
-                const downloadUrl = data1.result.downloadInfo.url;
-                const trackInfo = data2.result[0];
+                const downloadUrl = data1?.result?.downloadInfo?.url;
+                const trackInfo = data2?.result?.[0];
+
+                if (!downloadUrl) {
+                    throw new Error(`Не найдена ссылка на MP3 для trackId=${trackId}`);
+                }
+
+                if (!trackInfo) {
+                    throw new Error(`Не найдена информация о треке trackId=${trackId}`);
+                }
 
                 // Загружаем MP3-файл
-                const response = await fetch(downloadUrl);
-                if (!response.ok) {
-                    throw new Error(`Ошибка загрузки MP3: ${response.statusText}`);
-                }
+                const response = await fetchWithRetry(downloadUrl, {}, 'mp3-download', 3, 5 * 60 * 1000);
                 const mp3Data = new Uint8Array(await response.arrayBuffer());
 
                 // Загружаем обложку
                 const appYa_setting_coverQuality = localStorage.getItem('appYa_setting_coverQuality')??'400';
                 let qq = `${appYa_setting_coverQuality}x${appYa_setting_coverQuality}`
+                const album = Array.isArray(trackInfo.albums) ? trackInfo.albums[0] : null;
+                let coverData = null;
 
-                const coverUrl = trackInfo.albums[0].coverUri.replace('%%', qq); // Подставляем размер
-                console.log('appYa_setting_coverQuality',qq,coverUrl);
-                const coverResponse = await fetch(`https://${coverUrl}`);
-                if (!coverResponse.ok) {
-                    throw new Error(`Ошибка загрузки обложки: ${coverResponse.statusText}`);
+                if (album?.coverUri) {
+                    const coverUrl = album.coverUri.replace('%%', qq); // Подставляем размер
+                    console.log('appYa_setting_coverQuality',qq,coverUrl);
+
+                    try {
+                        const coverResponse = await fetchWithRetry(`https://${coverUrl}`, {}, 'cover-download', 2, 60000);
+                        coverData = new Uint8Array(await coverResponse.arrayBuffer());
+                    } catch (error) {
+                        console.warn('Не удалось загрузить обложку, сохраняем трек без неё:', error);
+                    }
                 }
-                const coverData = new Uint8Array(await coverResponse.arrayBuffer());
 
                 // Обновляем метаданные
                 const writer = new ID3Writer(mp3Data);
-                writer.setFrame('TIT2', trackInfo.title) // Название трека
-                    .setFrame('TPE1', [trackInfo.artists.map(a => a.name).join(', ')]) // Исполнители
-                    .setFrame('TALB', trackInfo.albums[0].title) // Альбом
-                    .setFrame('TYER', trackInfo.albums[0].year) // Год выпуска
-                    .setFrame('APIC', { // Обложка
+                const artistNames = Array.isArray(trackInfo.artists)
+                    ? trackInfo.artists.map(a => a.name).filter(Boolean).join(', ')
+                    : '';
+
+                writer.setFrame('TIT2', trackInfo.title || `track-${trackId}`); // Название трека
+                writer.setFrame('TPE1', [artistNames || 'Unknown artist']); // Исполнители
+
+                if (album?.title) {
+                    writer.setFrame('TALB', album.title); // Альбом
+                }
+
+                if (album?.year) {
+                    writer.setFrame('TYER', album.year); // Год выпуска
+                }
+
+                if (coverData) {
+                    writer.setFrame('APIC', { // Обложка
                         type: 3,
                         data: coverData,
                         description: 'Cover (front)'
-                    })
-                    .addTag();
+                    });
+                }
+
+                writer.addTag();
 
                 // Создаем Blob с обновленными данными
                 const updatedMp3 = writer.arrayBuffer;
@@ -381,6 +432,7 @@
                 return allData;
             } catch (error) {
                 console.error('Error fetching file info:', error);
+                throw error;
             }
         },
 
