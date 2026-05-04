@@ -38,6 +38,7 @@
     "tabs",
     "downloads",
     "webRequest",
+    "alarms",
     "scripting",
     "activeTab",
     "storage"
